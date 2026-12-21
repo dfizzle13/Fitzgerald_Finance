@@ -568,6 +568,8 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  assert.ok(nodes['#pulse'].innerHTML.includes('data-unbudgeted="Miscellaneous"'));
  assert.ok(nodes['#pulse'].innerHTML.includes('Over $25.00'));
  assert.ok(nodes['#pulse'].innerHTML.indexOf('Groceries')<nodes['#pulse'].innerHTML.indexOf('Miscellaneous'));
+ assert.equal(run("[{b:{name:'$0 with spending'},l:0,s:1},{b:{name:'Unbudgeted over'},l:0,s:10,unbudgeted:{over:1000}},{b:{name:'Funded over'},l:20,s:25},{b:{name:'Covered category'},l:0,s:10,unbudgeted:{over:0}},{b:{name:'25% left'},l:20,s:15},{b:{name:'90% left'},l:20,s:2}].sort(compareSummaryBudgetRows).map(function(row){return row.b.name}).join(',')"),'90% left,25% left,Covered category,Funded over,$0 with spending,Unbudgeted over');
+
  run("period='year';renderOverview()");
  assert.ok(!nodes['#pulse'].innerHTML.includes('data-unbudgeted'));
 
