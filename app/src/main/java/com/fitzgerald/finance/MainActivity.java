@@ -1,5 +1,8 @@
 package com.fitzgerald.finance;
 
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.os.Build;
 import android.provider.Settings;
@@ -121,13 +124,43 @@ public final class MainActivity extends FragmentActivity {
         });
     }
 
+    private String appUpdateUrl(int version) {
+        return "https://github.com/dfizzle13/Fitzgerald_Finance/releases/download/android-v"
+            + version + "/Fitzgerald-Finance.apk";
+    }
+
+    public void showAppUpdateLinkOptions(int version) {
+        int installed = installedAppVersion();
+        if (installed <= 0 || version <= installed) return;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || !isServerPage(currentPage)) return;
+            String url = appUpdateUrl(version);
+            new AlertDialog.Builder(this)
+                .setTitle("Download link")
+                .setItems(new String[]{"Copy link", "Open in browser"}, (dialog, choice) -> {
+                    if (choice == 0) {
+                        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Fitzgerald Finance update", url));
+                        if (Build.VERSION.SDK_INT < 33) {
+                            Toast.makeText(this, "Link copied.", Toast.LENGTH_SHORT).show();
+                        }
+                    } else {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+                        } catch (android.content.ActivityNotFoundException error) {
+                            Toast.makeText(this, "No browser is available.", Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }).setNegativeButton("Cancel", null).show();
+        });
+    }
+
     private void downloadAppUpdate(int version) {
         HttpURLConnection connection = null;
         File apk = new File(new File(getCacheDir(), "updates"), "Fitzgerald-Finance.apk");
         try {
             if (!apk.getParentFile().isDirectory() && !apk.getParentFile().mkdirs()) throw new IOException();
-            String release = "https://github.com/dfizzle13/Fitzgerald_Finance/releases/download/android-v" + version;
-            connection = (HttpURLConnection) new URL(release + "/Fitzgerald-Finance.apk").openConnection();
+            connection = (HttpURLConnection) new URL(appUpdateUrl(version)).openConnection();
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(15000);
             if (connection.getResponseCode() != 200) throw new IOException();

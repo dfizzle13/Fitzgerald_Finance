@@ -31,6 +31,9 @@ public final class FinanceBiometricBridge {
     @JavascriptInterface public void returnToHouseholdServer(){ ((MainActivity)activity).returnToHouseholdServer(); }
     @JavascriptInterface public int installedAppVersion() { return ((MainActivity)activity).installedAppVersion(); }
     @JavascriptInterface public void installAppUpdate(int version) { ((MainActivity)activity).installAppUpdate(version); }
+    @JavascriptInterface public void showAppUpdateLinkOptions(int version) {
+        ((MainActivity)activity).showAppUpdateLinkOptions(version);
+    }
     @JavascriptInterface public boolean handlesSystemInsets(){ return true; }
     @JavascriptInterface public String getServerUrl() { return ((MainActivity)activity).serverUrl(); }
     @JavascriptInterface public void testServer(String url,String requestId) { ((MainActivity)activity).testServer(url,requestId,false); }
