@@ -81,7 +81,7 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
   run(`bp='${horizon}';renderBudgets()`);
   const rows=nodes['#budgetRows'].innerHTML;
   for(const cadence of ['weekly','monthly','annual'])assert.equal(rows.includes(cadence+' test line'),expected.includes(cadence),horizon+': '+cadence);
-  assert.equal(rows.includes('Zero yearly line'),horizon==='year');
+  assert.equal(rows.includes('Zero yearly line'),false);
  }
  assert.equal(run("limit(item('monthly'),'week',monthDate('2026-11'))"),0);
  assert.equal(run("limit(item('annual'),'week',monthDate('2026-11'))"),0);
@@ -131,9 +131,12 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  // Due day 31 clamps to February's last day, preserving the full amount.
  run("bills()[0].day=31;billLine.billAmounts={'2028-02':47.25}");
  assert.equal(run("limit(billLine,'week',new Date(2028,1,29,12))"),47.25);
- // Unset due bills stay visible at $0; the yearly total does not invent amounts.
+ // Unused $0 bills can be revealed; the yearly total does not invent amounts.
  run("bills()[0].day=6;bills()[0].monthlyAmounts={};syncBillBudgets();bp='week';renderBudgets()");
+ assert.ok(!nodes['#budgetRows'].innerHTML.includes('Variable utility'));
+ run("$('#budgetShowZero').checked=true;renderBudgets()");
  assert.ok(nodes['#budgetRows'].innerHTML.includes('Variable utility'));
+ run("$('#budgetShowZero').checked=false");
  assert.equal(run("limit(billLine,'week')"),0);
  assert.equal(run("limit(billLine,'year')"),0);
 
@@ -554,6 +557,21 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  assert.equal(nodes['#transferPendingTotal'].textContent,'$100.00');assert.ok(nodes['#pendingTransfers'].innerHTML.includes('data-transfer-confirm=\"cover-annual-cover\"'));
  run("D().transactions=[{id:'unassigned',title:'Unassigned',date:'2026-11-15',amount:50,budgetId:null,category:'Miscellaneous',budgetCovers:[{id:'partial',date:'2026-11-15',amount:20,budgetId:'monthly'}]}];confirmFundsTransfer('unassigned');$('#transferDate').value='2026-11-15';$('#transferSource').value='covered';$('#modal form').onsubmit({preventDefault(){}});renderTransfers()");
  assert.equal(run('coverage()[0].over'),0);assert.equal(nodes['#transferPendingTotal'].textContent,'$0.00');
+ // An unbudgeted category acquires a display-only $0 line with cover and slush actions.
+ setClock(2026,11,15);
+ run("user.data=seed();D().budgets=[{id:'donor',name:'Groceries',category:'Groceries',group:'Food',cadence:'monthly',amount:100}];D().bills=[];D().transactions=[];bp='month';summaryMonth='current';$('#budgetSearch').value='';$('#budgetCadence').value='all';$('#budgetStatus').value='all';renderBudgets()");
+ assert.ok(!nodes['#budgetRows'].innerHTML.includes('data-unbudgeted'));
+ run("D().transactions=[{id:'unplanned',title:'Unplanned purchase',category:'Miscellaneous',date:'2026-11-15',amount:25,budgetId:null}];renderBudgets()");
+ assert.ok(nodes['#budgetRows'].innerHTML.includes('Over $25.00'));
+ run("manageUnbudgetedCategory('Miscellaneous','month')");
+ assert.ok(nodes['#modal'].innerHTML.includes('Cover from another budget'));
+ run("$('#unbudgetedActions').onclick({target:{closest(){return {id:'coverUnbudgeted',dataset:{}}}}});$('#coverBudget').value='donor';$('#coverAmount').value='10';$('#modal form').onsubmit({preventDefault(){}});renderBudgets()");
+ assert.ok(nodes['#budgetRows'].innerHTML.includes('Over $15.00'));
+ run("manageUnbudgetedCategory('Miscellaneous','month');$('#unbudgetedActions').onclick({target:{closest(){return {dataset:{slushTransfer:'unplanned'}}}}})");
+ assert.equal(nodes['#transferSource'].value,'slush');assert.ok(nodes['#modal'].innerHTML.includes('$15.00'));
+ run("$('#transferDate').value='2026-11-15';$('#modal form').onsubmit({preventDefault(){}})");
+ assert.equal(run("expenses()[0].coverTransfers.unplanned.amount"),15);
+ assert.equal(run('D().budgets.length'),1);
  // Reserved plans open ten days before next month, remain editable, and do not enter live totals.
  setClock(2026,11,20);assert.equal(run('canPlanNextMonth()'),false);
  setClock(2026,11,21);assert.equal(run('canPlanNextMonth()'),true);
