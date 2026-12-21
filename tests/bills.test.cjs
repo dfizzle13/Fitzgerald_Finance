@@ -502,6 +502,7 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  run("user.data=seed();D().budgets=[{id:'birthday',name:'Birthday',category:'Gifts',cadence:'annual',amount:20},{id:'groceries',name:'Groceries',category:'Groceries',cadence:'monthly',amount:100}];D().transactions=[{id:'gift',title:'Birthday gift',category:'Gifts',budgetId:'birthday',date:'2026-11-15',amount:20.28},{id:'food',title:'Food',category:'Groceries',budgetId:'groceries',date:'2026-11-15',amount:10}];D().bills=[];D().incomes=[];renderLedger()");
  assert.equal(run('coverage()[0].over'),0.28);
  run("period='year';renderOverview()");assert.ok(nodes['#pulse'].innerHTML.includes('data-cover-line="birthday"'));
+ assert.ok(nodes['#pulse'].innerHTML.includes('Over $0.28'));
  run("coverSlushPurchase('gift');$('#coverBudget').value='groceries';$('#coverAmount').value='0.10';$('#modal form').onsubmit({preventDefault(){}})");
  assert.equal(run('coverage()[0].over'),0.18);
  assert.equal(run("moneyCents(totalLine('groceries','month'))"),1010);
@@ -511,6 +512,10 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  assert.equal(run('moneyCents(cashTotals().monthSpending)'),3028);
  assert.equal(run('moneyCents(monthlySummaryTotals().spending)'),1028);
  assert.equal(run('budgetCoverActivity().length'),2);
+ run("period='year';renderOverview();bp='year';renderBudgets()");
+ assert.ok(nodes['#pulse'].innerHTML.includes('$0.28 covered from other funds'));
+ assert.ok(!nodes['#pulse'].innerHTML.includes('Over $0.28'));
+ assert.ok(nodes['#budgetRows'].innerHTML.includes('$0.28 covered'));
  assert.equal(run('allActivity().filter(function(entry){return entry.kind==="budget-cover"}).length'),2);
  run("undoBudgetCover('gift',expenses()[0].budgetCovers[0].id)");
  assert.equal(run('coverage()[0].over'),0.10);
