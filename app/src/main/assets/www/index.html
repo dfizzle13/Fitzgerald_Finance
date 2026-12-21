@@ -396,6 +396,7 @@ function load(){
   FinanceAccounts.cleanup();window.FitzgeraldAndroid.returnToHouseholdServer();return Promise.resolve();
  }
  if(typeof FinanceAccounts!=='undefined')FinanceAccounts.gate();
+ if(window.location.hash==='#connection'&&typeof FinanceConnection!=='undefined')FinanceConnection.open();
  return Promise.resolve();
 }
 function save(){if(sharedMode&&user)sharedClient.stage(user.data)}
@@ -519,7 +520,7 @@ function transferActivity(){
 function allActivity(){
  return expenses().map(function(entry){return Object.assign({},entry,{kind:'expense'})}).concat(income().map(function(entry){return Object.assign({},entry,{kind:'income',title:entry.source})}),transferActivity(),budgetCoverActivity());
 }
-function confirmFundsTransfer(id,preferredSource){
+function confirmFundsTransfer(id){
  var purchase=transferPurchases().find(function(entry){return entry.id===id});
  if(!purchase||(!needsFundsTransfer(purchase)&&!confirmedFundsTransfer(purchase)))return;
  var previous=confirmedFundsTransfer(purchase)?purchase.fundsTransfer:null;
@@ -558,7 +559,7 @@ function confirmFundsTransfer(id,preferredSource){
   }else{current.budgetId=budgetId;current.fundsTransfer=confirmation}
   saveUser();closeModal();render();
  });
- if(needsTransferSource(purchase))$('#transferSource').value=preferredSource||(['covered','slush'].includes(previous?.source)?previous.source:'');
+ if(needsTransferSource(purchase))$('#transferSource').value=(['covered','slush'].includes(previous?.source)?previous.source:'');
  $('#transferDate').closest('.dlg').classList.add('purchase-dialog');
 }
 function transferCategoryMarkup(entries,emptyMessage){
@@ -667,11 +668,12 @@ function eligibleCoverSource(line){
  var bill=bills().find(function(bill){return bill.id===line.billId||bill.budgetId===line.id});
  if(line.billId||bill){if(!bill||bill.active===false||!Object.keys(bill.paid||{}).some(function(day){return day.slice(0,7)===monthKey(new Date())&&bill.paid[day]}))return false}
  var cfg=configAt(line,new Date()),scheduled=cfg.budgetDate||'';
+ if(moneyCents(cfg.amount)<=0)return false;
  if(historyFor(line)[0].from>iso())return false;
  return cfg.recurrence!=='one-time'||(scheduled<=iso()&&(cfg.cadence==='monthly'?scheduled.slice(0,7)===monthKey(new Date()):scheduled.slice(0,4)===String(new Date().getFullYear())));
 }
 function coverableCharges(budgetId){
- return coverage().filter(function(entry){return entry.budgetId===budgetId&&entry.over>0&&entry.date.slice(0,7)===monthKey(new Date())&&entry.date<=iso()&&!entry.permanent});
+ return coverage().filter(function(entry){return (entry.budgetId||null)===budgetId&&entry.over>0&&entry.date.slice(0,7)===monthKey(new Date())&&entry.date<=iso()&&!entry.permanent});
 }
 function coverSlushLine(budgetId){coverSlushCharges(coverableCharges(budgetId),item(budgetId)?.name||'Budget item')}
 function coverSlushPurchase(id){var entry=coverage().find(function(entry){return entry.id===id});if(entry)coverSlushCharges([entry],entry.title)}
@@ -682,7 +684,7 @@ function coverSlushCharges(entries,title){
  var sources=budgets().filter(function(line){return !targetBudgets.has(line.id)&&eligibleCoverSource(line)});
  modal('Cover from other funds','<form><div class="purchase-form-body"><p><b>'+esc(title)+'</b> has '+cash(total/100)+' of current-month slush to cover.</p><div class="field"><label for="coverBudget">Covering budget item *</label><select id="coverBudget" required><option value="">Choose a budget item</option>'+sources.map(function(line){return '<option value="'+esc(line.id)+'">'+esc(line.name)+' · '+cash(budgetAvailable(line))+' remaining</option>'}).join('')+'</select></div><div class="field"><label for="coverAmount">Amount to cover *</label><input id="coverAmount" type="number" min="0.01" step="0.01" max="'+(total/100)+'" value="'+(total/100)+'" required></div><p id="coverBalanceFeedback" class="muted">The chosen budget is charged for this coverage. If it goes over budget, that excess becomes new slush.</p><p class="muted">Unpaid calendar bills are excluded. Uncovered slush becomes permanent when the month is archived.</p>'+(sources.length?'':'<p class="err">No other eligible budget item is available.</p>')+'</div><div class="dlgactions"><button class="btn secondary" type="button" data-close>Cancel</button><button class="btn primary"'+(sources.length?'':' disabled')+'>Cover from budget</button></div></form>',function(){
   var ids=new Set(entries.map(function(entry){return entry.id})),targets=coverage().filter(function(entry){return ids.has(entry.id)&&entry.over>0&&!entry.permanent&&entry.date.slice(0,7)===monthKey(new Date())}),line=item($('#coverBudget').value),amount=moneyCents($('#coverAmount').value),remaining=targets.reduce(function(sum,entry){return sum+moneyCents(entry.over)},0);
-  if(!line||line.active===false||targetBudgets.has(line.id)||!eligibleCoverSource(line))throw Error('Choose another active budget item. Unpaid calendar bills cannot be used.');
+  if(!line||line.active===false||targetBudgets.has(line.id)||!eligibleCoverSource(line))throw Error('Choose another active budget item with a positive allocation. Unpaid calendar bills cannot be used.');
   if(!Number.isFinite(amount)||amount<=0||amount>remaining)throw Error('Choose an amount within the current uncovered slush.');
   var left=amount;
   targets.forEach(function(target){
@@ -884,7 +886,7 @@ function budgetPulseMarkup(rows,empty){
   var status=overage?'Over '+cash(overage/100):unbudgeted?'Covered':cash(row.l-row.s)+' left';
   var covered=coveredBudgetLabel(row.covered);
   var action='';
-  if(overage&&unbudgeted)action='<button type="button" class="btn secondary small cover-line-button" data-unbudgeted="'+esc(row.b.name)+'">Cover</button>';
+  if(overage&&unbudgeted)action='<button type="button" class="btn secondary small cover-line-button" data-unbudgeted="'+esc(row.b.name)+'">Cover from other funds</button>';
   else if(overage&&coverableCharges(row.b.id).length)action='<button type="button" class="btn secondary small cover-line-button" data-cover-line="'+esc(row.b.id)+'">Cover from other funds</button>';
   return '<div class="brow"><div class="bname">'+esc(row.b.name)+'</div><div class="bamt">'+cash(row.s)+' <small>/ '+cash(row.l)+'</small></div><div class="track"><span class="'+(overage?'over':used>80?'warn':'')+'" style="width:'+Math.min(100,used)+'%"></span></div><div class="bmeta"><span>'+detail+'</span><span'+(overage?' style="color:var(--red);font-weight:800"':'')+'>'+status+'</span></div>'+(covered?'<small class="muted">'+covered+'</small>':'')+action+'</div>';
  }).join('');
@@ -892,7 +894,7 @@ function budgetPulseMarkup(rows,empty){
 $('#pulse').onclick=function(event){
  var button=event.target.closest('[data-cover-line], [data-unbudgeted]');
  if(button?.dataset.coverLine)coverSlushLine(button.dataset.coverLine);
- else if(button?.dataset.unbudgeted)manageUnbudgetedCategory(button.dataset.unbudgeted,'month');
+ else if(button?.dataset.unbudgeted)coverUnbudgetedCategory(button.dataset.unbudgeted);
 };
 $('#focusPeriods').onclick=function(e){var button=e.target.closest('[data-period]');if(button&&['week','month','year'].includes(button.dataset.period)){period=button.dataset.period;renderOverview()}};
 function monthToDateTotal(entries){var today=iso(),month=today.slice(0,7);return entries.filter(function(entry){return String(entry.date).slice(0,7)===month&&entry.date<=today}).reduce(function(total,entry){return total+Number(entry.amount||0)},0)}
@@ -958,30 +960,15 @@ function unbudgetedRows(period, showUnused){
  });
  return Array.from(rows.values()).sort(function(a,b){return a.name.localeCompare(b.name)});
 }
-function manageUnbudgetedCategory(category, period){
- var charges=coverage().filter(function(entry){
-  return entry.kind!=='budget-cover'&&!entry.billId&&!item(entry.budgetId)&&!categoryBudgetLines(entry).length&&(entry.category||'Uncategorized')===category&&inPeriod(entry.date,period);
+function coverUnbudgetedCategory(category){
+ var charges=coverableCharges(null).filter(function(entry){
+  return entry.kind!=='budget-cover'&&!entry.billId&&!categoryBudgetLines(entry).length&&(entry.category||'Uncategorized')===category;
  });
- var open=charges.filter(function(entry){return entry.over>0&&!entry.permanent&&entry.date.slice(0,7)===monthKey(new Date())&&entry.date<=iso()});
- var ids=new Set(charges.map(function(entry){return entry.id}));
- var pending=transferPurchases().filter(function(portion){
-  return ids.has(portion.id)&&!item(portion.budgetId)&&portion.date<=iso()&&needsFundsTransfer(portion)&&!confirmedFundsTransfer(portion);
- });
- var actions=open.length?'<button type="button" class="btn primary" id="coverUnbudgeted">Cover from another budget</button>':'';
- var transfers=pending.map(function(portion){
-  return '<div class="plan-row"><div><b>'+esc(portion.title)+'</b><small>'+esc(portion.date)+'</small></div><strong>'+cash(portion.amount)+'</strong><button type="button" class="btn secondary small" data-slush-transfer="'+esc(portion.id)+'">Confirm slush transfer</button></div>';
- }).join('');
- modal(category+' · $0 budget','<form><div class="purchase-form-body" id="unbudgetedActions">'+actions+transfers+(!actions&&!transfers?'<p>No uncovered spending or pending slush transfers.</p>':'')+'</div><div class="dlgactions"><button type="button" class="btn secondary" data-close>Close</button></div></form>',function(){});
- $('#unbudgetedActions').closest('.dlg').classList.add('purchase-dialog');
- $('#unbudgetedActions').onclick=function(event){
-  var button=event.target.closest('button');
-  if(button?.id==='coverUnbudgeted')coverSlushCharges(open,category);
-  if(button?.dataset.slushTransfer)confirmFundsTransfer(button.dataset.slushTransfer,'slush');
- };
+ coverSlushCharges(charges,category);
 }
 function unbudgetedRowMarkup(row){
  var status=row.over?'Over '+cash(row.over/100):row.spent?'Covered':'On track';
- return '<tr><td><b>'+esc(row.name)+'</b><div class="muted">'+esc(groupOf(row.name))+'</div></td><td>Monthly</td><td>'+cash(0)+'</td><td><b>'+cash(row.spent/100)+'</b></td><td>'+cash(row.over/100)+'</td><td><span class="badge '+(row.over?'over':'good')+'">'+status+'</span>'+(row.covered?'<div class="muted">'+cash(row.covered/100)+' covered</div>':'')+'</td><td>'+(row.over?'<button type="button" class="btn secondary small" data-unbudgeted="'+esc(row.name)+'">Cover</button>':'')+'</td></tr>';
+ return '<tr><td><b>'+esc(row.name)+'</b><div class="muted">'+esc(groupOf(row.name))+'</div></td><td>Monthly</td><td>'+cash(0)+'</td><td><b>'+cash(row.spent/100)+'</b></td><td>'+cash(row.over/100)+'</td><td><span class="badge '+(row.over?'over':'good')+'">'+status+'</span>'+(row.covered?'<div class="muted">'+cash(row.covered/100)+' covered</div>':'')+'</td><td>'+(row.over?'<button type="button" class="btn secondary small" aria-label="Cover from other funds" title="Cover from other funds" data-unbudgeted="'+esc(row.name)+'">Cover</button>':'')+'</td></tr>';
 }
 
 function renderBudgets(){
@@ -991,7 +978,7 @@ function renderBudgets(){
  ['budgetPeriods','budgetSearch','budgetCadence','budgetStatus','budgetShowZeroLabel'].forEach(function(id){$('#'+id).classList.toggle('hide',!!archived)});
  if(archived)return renderArchivedBudget(archived);
 $('#budgetMonthHeading').textContent='Budget for '+monthLabel(D().activeBudgetMonth||monthKey(new Date()));$('#startNewMonthBtn').classList.toggle('hide',(D().activeBudgetMonth||monthKey(new Date()))===monthKey(new Date()));var k=bp,q=($('#budgetSearch').value||'').toLowerCase(),g=$('#budgetCadence').value,sf=$('#budgetStatus').value,showUnused=$('#budgetShowZero').checked,all=budgets().filter(function(b){var activeDate=k==='month'?monthDate(D().activeBudgetMonth||monthKey(new Date())):new Date();if(!fitsBudgetHorizon(b,k))return false;var n=totalLine(b.id,k),l=limit(b,k,activeDate);return (showUnused||moneyCents(n)!==0||moneyCents(l)!==0)&&(!q||(b.name+' '+b.category).toLowerCase().includes(q))&&(g==='all'||b.cadence===g)&&(sf==='all'||sf==='over'&&moneyCents(n)>moneyCents(l)||sf==='under'&&moneyCents(n)<=moneyCents(l))});$('#budgetPeriods').querySelectorAll('[data-period]').forEach(function(x){x.className='btn small '+(x.dataset.period===k?'primary':'secondary')});var plan=k==='all'?null:budgetTotal(k),actual=sum(expenses(),k),received=receivedBudgetCovers(k,false);$('#budgetSummary').innerHTML='<div><small>'+({'month':'Monthly budget','year':'YTD budget','all':'Recorded spending'}[k])+'</small><strong>'+cash(plan===null?actual:plan)+'</strong></div><div><small>Actual outflow</small><strong>'+cash(actual)+'</strong></div><div><small>Slush coverage</small><strong>'+cash(overSum(k))+'</strong></div>';var implicit=k==='week'||g==='annual'?[]:unbudgetedRows(k,showUnused).filter(function(row){return row.name.toLowerCase().includes(q)&&(sf==='all'||(sf==='over'?row.over>0:row.over===0))});$('#budgetRows').innerHTML=all.length||implicit.length?all.map(function(b){var s=totalLine(b.id,k),l=limit(b,k,k==='month'?monthDate(D().activeBudgetMonth||monthKey(new Date())):new Date()),c=lineCov(b.id,k),over=l!==null&&moneyCents(s)>moneyCents(l),covered=coveredBudgetLabel(received.get(b.id));return '<tr><td><b>'+esc(b.name)+'</b><div class="muted" style="font-size:9px">'+esc(b.group)+' · '+esc(b.category)+'</div></td><td>'+b.cadence+(b.recurrence==='one-time'?'<div class="muted">One time · '+esc(b.budgetDate)+'</div>':'')+'</td><td>'+(l===null?'—':cash(l))+'</td><td><b>'+cash(s)+'</b></td><td>'+cash(c)+'</td><td><span class="badge '+(over?'over':'good')+'">'+(l===null?'Actual only':over?'Over '+cash(s-l):'On track')+'</span>'+(covered?'<div class="muted" title="'+covered+'">'+cash(received.get(b.id)/100)+' covered</div>':'')+'</td><td><button class="btn secondary small" data-edit-budget="'+b.id+'">Edit</button></td></tr>'}).join('')+implicit.map(unbudgetedRowMarkup).join(''):'<tr><td colspan="7"><div class="empty">No matching budget lines. Add a line or change the filters.</div></td></tr>'}
-$('#budgetPeriods').onclick=function(e){var b=e.target.closest('[data-period]');if(b){bp=b.dataset.period;renderBudgets()}};['budgetSearch','budgetCadence','budgetStatus'].forEach(function(id){$('#'+id).addEventListener(id==='budgetSearch'?'input':'change',renderBudgets)});$('#budgetShowZero').onchange=renderBudgets;$('#budgetRows').onclick=function(e){var b=e.target.closest('[data-edit-budget], [data-unbudgeted]');if(b?.dataset.editBudget)editBudget(b.dataset.editBudget);else if(b?.dataset.unbudgeted)manageUnbudgetedCategory(b.dataset.unbudgeted,bp)};
+$('#budgetPeriods').onclick=function(e){var b=e.target.closest('[data-period]');if(b){bp=b.dataset.period;renderBudgets()}};['budgetSearch','budgetCadence','budgetStatus'].forEach(function(id){$('#'+id).addEventListener(id==='budgetSearch'?'input':'change',renderBudgets)});$('#budgetShowZero').onchange=renderBudgets;$('#budgetRows').onclick=function(e){var b=e.target.closest('[data-edit-budget], [data-unbudgeted]');if(b?.dataset.editBudget)editBudget(b.dataset.editBudget);else if(b?.dataset.unbudgeted)coverUnbudgetedCategory(b.dataset.unbudgeted)};
 function filters(){var oldc=$('#txCategory').value;$('#txCategory').innerHTML='<option value="all">All categories</option>'+D().categories.slice().sort(function(a,b){return a.group.localeCompare(b.group)||a.name.localeCompare(b.name)}).map(function(c){return '<option>'+esc(c.name)+'</option>'}).join('');$('#txCategory').value=Array.from($('#txCategory').options).some(function(o){return o.value===oldc})?oldc:'all'}
 function renderTransactions(){var q=$('#txSearch').value.toLowerCase(),c=$('#txCategory').value,t=$('#txType').value,cover=coverage(),rows=allActivity().filter(function(x){return(t==='all'||t===x.kind)&&(c==='all'||c===x.category)&&(!q||(x.title+' '+x.description+' '+x.category).toLowerCase().includes(q))}).sort(function(a,b){return b.date.localeCompare(a.date)});$('#txSummary').innerHTML='<div><small>MTD outflow</small><strong>'+cash(sum(expenses(),'month'))+'</strong></div><div><small>YTD outflow</small><strong>'+cash(sum(expenses(),'year'))+'</strong></div><div><small>YTD slush coverage</small><strong>'+cash(overSum('year'))+'</strong></div>';renderRowPager('transactions','tx',rows.length);$('#txRows').innerHTML=rows.length?rows.slice(0,visibleRows.transactions).map(function(x){var cv=cover.find(function(y){return y.id===x.id}),inc=x.kind==='income',transfer=x.kind==='transfer'||x.kind==='budget-cover';return '<tr><td>'+esc(x.date)+'</td><td><b>'+esc(x.title)+'</b><div class="muted">'+esc(x.description||'')+'</div></td><td>'+esc(x.category)+(x.budgetId?'<div class="muted">'+esc(item(x.budgetId)?.name||'')+'</div>':'')+'</td><td><span class="badge '+(inc?'good':'')+'">'+(x.kind==='budget-cover'?'Budget cover':transfer?'Funds transfer':inc?'Income':'Outflow')+'</span></td><td><b>'+(transfer?'↔ ':inc?'+':'−')+cash(x.amount)+'</b></td><td>'+(!transfer&&cv&&cv.over>0?'<span class="badge over">'+cash(cv.over)+'</span>':'—')+'</td><td><button class="btn secondary small" data-edit-tx="'+(transfer?x.purchaseId:x.id)+'" data-kind="'+x.kind+'"'+(x.kind==='budget-cover'&&x.date.slice(0,7)===monthKey(new Date())&&!closedBudgetMonth(x.date.slice(0,7))?' data-undo-cover="'+esc(x.coverId)+'" data-cover-purchase="'+esc(x.purchaseId)+'"':'')+'>'+((x.kind==='budget-cover'&&x.date.slice(0,7)===monthKey(new Date())&&!closedBudgetMonth(x.date.slice(0,7)))?'Undo cover':transfer?'View purchase':'Edit')+'</button></td></tr>'}).join(''):'<tr><td colspan="7"><div class="empty">No entries match your filters.</div></td></tr>'}
 ['txSearch','txCategory','txType'].forEach(function(id){$('#'+id).addEventListener(id==='txSearch'?'input':'change',function(){visibleRows.transactions=15;renderTransactions();formatTables()})});$('#txRows').onclick=function(e){var undo=e.target.closest('[data-undo-cover]');if(undo){undoBudgetCover(undo.dataset.coverPurchase,undo.dataset.undoCover);return}var b=e.target.closest('[data-edit-tx]');if(b)b.dataset.kind==='income'?editIncome(b.dataset.editTx):editExpense(b.dataset.editTx)};

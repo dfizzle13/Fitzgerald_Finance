@@ -525,15 +525,16 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  assert.equal(run("moneyCents(budgetAvailable(item('groceries')))"),8982);
 
  assert.equal(run("moneyCents(totalLine('birthday','year'))"),2010);
- run("D().budgets.push({id:'empty',name:'Empty budget',category:'Fuel',cadence:'monthly',amount:0});coverSlushLine('birthday');$('#coverBudget').value='empty';$('#coverAmount').value='0.10';$('#modal form').onsubmit({preventDefault(){}})");
+ run("D().budgets.push({id:'zero-donor',name:'Zero donor',category:'Fuel',cadence:'monthly',amount:0},{id:'empty',name:'Spent budget',category:'Fuel',cadence:'monthly',amount:.01});D().transactions.push({id:'prior-fuel',date:'2026-11-14',amount:.01,budgetId:'empty',category:'Fuel'});coverSlushLine('birthday');$('#coverBudget').value='empty';$('#coverAmount').value='0.10';$('#modal form').onsubmit({preventDefault(){}})");
  assert.equal(run("moneyCents(totalLine('birthday','year'))"),2000);
- assert.equal(run("moneyCents(totalLine('empty','month'))"),10);
+ assert.equal(run("moneyCents(totalLine('empty','month'))"),11);
+ assert.ok(!nodes['#modal'].innerHTML.includes('value="zero-donor"'));
  assert.equal(run("moneyCents(overSum('month'))"),10);
  run("period='month';renderOverview()");assert.ok(nodes['#pulse'].innerHTML.includes('data-cover-line="empty"'));
  run("coverSlushLine('empty');$('#coverBudget').value='groceries';$('#coverAmount').value='0.10';$('#modal form').onsubmit({preventDefault(){}})");
- assert.equal(run("moneyCents(totalLine('empty','month'))"),0);
+ assert.equal(run("moneyCents(totalLine('empty','month'))"),1);
  assert.equal(run("moneyCents(overSum('month'))"),0);
- assert.equal(run('moneyCents(cashTotals().monthSpending)'),3028);
+ assert.equal(run('moneyCents(cashTotals().monthSpending)'),3029);
  run("D().bills=[{id:'unpaid',name:'Unpaid electric',category:'Electricity',frequency:'monthly',day:20,monthlyAmounts:{'2026-11':100}},{id:'paid',name:'Paid internet',category:'Internet',frequency:'monthly',day:5,monthlyAmounts:{'2026-11':20},paid:{'2026-11-05':true}}];syncBillBudgets()");
  assert.equal(run("eligibleCoverSource(budgets().find(function(line){return line.billId==='unpaid'}))"),false);
  assert.equal(run("eligibleCoverSource(budgets().find(function(line){return line.billId==='paid'}))"),true);
@@ -570,13 +571,13 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  run("period='year';renderOverview()");
  assert.ok(!nodes['#pulse'].innerHTML.includes('data-unbudgeted'));
 
- run("manageUnbudgetedCategory('Miscellaneous','month')");
- assert.ok(nodes['#modal'].innerHTML.includes('Cover from another budget'));
- run("$('#unbudgetedActions').onclick({target:{closest(){return {id:'coverUnbudgeted',dataset:{}}}}});$('#coverBudget').value='donor';$('#coverAmount').value='10';$('#modal form').onsubmit({preventDefault(){}});renderBudgets()");
+ run("coverUnbudgetedCategory('Miscellaneous')");
+ assert.ok(nodes['#modal'].innerHTML.includes('Cover from other funds'));
+ run("$('#coverBudget').value='donor';$('#coverAmount').value='10';$('#modal form').onsubmit({preventDefault(){}});renderBudgets()");
  assert.ok(nodes['#budgetRows'].innerHTML.includes('Over $15.00'));
- run("manageUnbudgetedCategory('Miscellaneous','month');$('#unbudgetedActions').onclick({target:{closest(){return {dataset:{slushTransfer:'unplanned'}}}}})");
- assert.equal(nodes['#transferSource'].value,'slush');assert.ok(nodes['#modal'].innerHTML.includes('$15.00'));
- run("$('#transferDate').value='2026-11-15';$('#modal form').onsubmit({preventDefault(){}})");
+ run("confirmFundsTransfer('unplanned')");
+ assert.ok(nodes['#modal'].innerHTML.includes('$15.00'));
+ run("$('#transferSource').value='slush';$('#transferDate').value='2026-11-15';$('#modal form').onsubmit({preventDefault(){}})");
  assert.equal(run("expenses()[0].coverTransfers.unplanned.amount"),15);
  assert.equal(run('D().budgets.length'),1);
  // Reserved plans open ten days before next month, remain editable, and do not enter live totals.
