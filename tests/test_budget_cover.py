@@ -124,6 +124,18 @@ class BudgetCoverAccountingTests(unittest.TestCase):
         valid['transactions'][0]['budgetCovers'][0]['budgetId'] = 'bill-line'
         budget_cover.validate_changes(before, valid, date(2026, 11, 15))
 
+    def test_covered_residual_and_migration_survive_rollover(self):
+        data = household()
+        data['transactions'] = [{'id': 'unbudgeted', 'date': '2026-11-15', 'amount': 50, 'budgetId': None,
+            'budgetCovers': [{'id': 'partial', 'date': '2026-11-15', 'budgetId': 'groceries', 'amount': 20}],
+            'coverTransfers': {'unbudgeted': {'date': '2026-11-15', 'purchaseDate': '2026-11-15', 'amount': 30, 'budgetId': None, 'source': 'covered'}}}]
+        self.assertEqual(budget_cover.coverage(data)[0]['over'], 0)
+        self.assertTrue(budget_cover.archive_months(data, date(2026, 11, 15)))
+        self.assertEqual(data['transferFundingFrom'], '2026-11')
+        self.assertTrue(budget_cover.archive_months(data, date(2026, 12, 1)))
+        self.assertEqual(data['transferFundingFrom'], '2026-11')
+        self.assertEqual(data['monthlyArchives'][0]['permanentSlush'], 0)
+
     def test_empty_rollover_and_existing_archive_are_idempotent(self):
         data = household()
         data['transactions'] = []
@@ -176,6 +188,8 @@ class BudgetCoverServerTests(unittest.TestCase):
         add_cover(changed)
         status, saved = self.client.call('/api/state', 'PUT', {'revision': current['revision'], 'data': changed})
         self.assertEqual(status, 200)
+        self.assertEqual(saved['data']['transferFundingFrom'], date.today().strftime('%Y-%m'))
+        changed = deepcopy(saved['data'])
         second = Client(self.client.url)
         self.assertEqual(second.call('/api/login', 'POST', {'username': 'householdAdmin', 'password': PASSWORD})[0], 200)
         self.assertEqual(second.call('/api/state')[1]['data'], changed)
@@ -184,6 +198,21 @@ class BudgetCoverServerTests(unittest.TestCase):
         self.assertEqual(self.client.call('/api/state', 'PUT', {'revision': saved['revision'], 'data': invalid})[0], 400)
         self.assertEqual(self.client.call('/api/state', 'PUT', {'revision': current['revision'], 'data': changed})[0], 409)
         self.assertEqual(second.call('/api/state')[1]['data'], changed)
+
+    def test_allocation_confirmation_sync_and_mismatched_amount_rejected(self):
+        current = self.client.call('/api/state')[1]
+        data = deepcopy(current['data'])
+        add_cover(data)
+        purchase = data['transactions'][0]
+        purchase['coverTransfers'] = {purchase['id']: {'date': date.today().isoformat(),
+            'purchaseDate': purchase['date'], 'budgetId': 'birthday', 'amount': 20, 'source': 'budget'}}
+        status, saved = self.client.call('/api/state', 'PUT', {'revision': current['revision'], 'data': data})
+        self.assertEqual(status, 200)
+        self.assertEqual(saved['data']['transactions'][0]['coverTransfers'], purchase['coverTransfers'])
+        invalid = deepcopy(saved['data'])
+        invalid['transactions'][0]['coverTransfers'][purchase['id']]['amount'] = 20.28
+        self.assertEqual(self.client.call('/api/state', 'PUT', {'revision': saved['revision'], 'data': invalid})[0], 400)
+        self.assertEqual(self.client.call('/api/state')[1], saved)
 
     def test_server_automatically_archives_prior_month(self):
         today = date.today()

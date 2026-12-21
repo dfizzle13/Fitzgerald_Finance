@@ -533,6 +533,22 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  assert.equal(run('coverage()[0].over'),0);
  assert.ok(!nodes['#pulse'].innerHTML.includes('data-cover-line="birthday"'));
 
+ // Transfer rules follow existing current-month coverage, including partial and chained funding.
+ setClock(2026,11,15);
+ run("user.data=seed();D().transferFundingFrom='2026-11';D().budgets=[{id:'annual',name:'Annual',category:'Gifts',cadence:'annual',amount:0},{id:'monthly',name:'Groceries',category:'Groceries',cadence:'monthly',amount:500},{id:'donor',name:'Annual donor',category:'Travel',cadence:'annual',amount:100}];D().transactions=[{id:'covered',title:'Covered purchase',category:'Gifts',budgetId:'annual',date:'2026-11-15',amount:100,budgetCovers:[{id:'c1',date:'2026-11-15',amount:100,budgetId:'monthly'}]}];D().bills=[];D().monthlyArchives=[];renderTransfers()");
+ assert.equal(nodes['#transferPendingTotal'].textContent,'$0.00');assert.equal(run('needsFundsTransfer(expenses()[0])'),false);
+ run("expenses()[0].budgetCovers[0].amount=30;expenses()[0].budgetCovers.push({id:'c2',date:'2026-11-15',amount:20,budgetId:'donor'});expenses()[0].fundsTransfer={date:'2026-11-15',amount:100,budgetId:'annual',purchaseDate:'2026-11-15',source:'budget'};renderTransfers()");
+ assert.equal(nodes['#transferPendingTotal'].textContent,'$70.00');assert.ok(nodes['#pendingTransfers'].innerHTML.includes('Annual donor'));
+ run("confirmFundsTransfer('covered');$('#transferDate').value='2026-11-15';$('#modal form').onsubmit({preventDefault(){}});confirmFundsTransfer('cover-c2');$('#transferDate').value='2026-11-15';$('#modal form').onsubmit({preventDefault(){}});renderTransfers()");
+ assert.equal(nodes['#transferPendingTotal'].textContent,'$0.00');assert.equal(run("expenses()[0].coverTransfers['cover-c2'].budgetId"),'donor');assert.equal(run('transferActivity().reduce(function(n,t){return n+t.amount},0)'),70);
+ run("expenses()[0].budgetCovers.push({id:'c3',date:'2026-11-15',amount:20,budgetId:'monthly',targetChargeId:'cover-c2'});renderTransfers()");
+ assert.equal(run('transferActivity().length'),1);assert.equal(run('transferActivity()[0].amount'),50);
+ setClock(2026,12,2);run("D().monthlyArchives=[{key:'2026-11',slushEntries:[]}];renderTransfers()");assert.equal(run('transferActivity()[0].amount'),50);assert.equal(nodes['#transferPendingTotal'].textContent,'$0.00');
+ setClock(2026,11,15);
+ run("D().monthlyArchives=[];D().transactions=[{id:'monthly-purchase',title:'Monthly expense',date:'2026-11-15',amount:600,budgetId:'monthly',category:'Groceries',budgetCovers:[{id:'annual-cover',date:'2026-11-15',amount:100,budgetId:'donor'}]}];renderTransfers()");
+ assert.equal(nodes['#transferPendingTotal'].textContent,'$100.00');assert.ok(nodes['#pendingTransfers'].innerHTML.includes('data-transfer-confirm=\"cover-annual-cover\"'));
+ run("D().transactions=[{id:'unassigned',title:'Unassigned',date:'2026-11-15',amount:50,budgetId:null,category:'Miscellaneous',budgetCovers:[{id:'partial',date:'2026-11-15',amount:20,budgetId:'monthly'}]}];confirmFundsTransfer('unassigned');$('#transferDate').value='2026-11-15';$('#transferSource').value='covered';$('#modal form').onsubmit({preventDefault(){}});renderTransfers()");
+ assert.equal(run('coverage()[0].over'),0);assert.equal(nodes['#transferPendingTotal'].textContent,'$0.00');
  // Reserved plans open ten days before next month, remain editable, and do not enter live totals.
  setClock(2026,11,20);assert.equal(run('canPlanNextMonth()'),false);
  setClock(2026,11,21);assert.equal(run('canPlanNextMonth()'),true);

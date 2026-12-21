@@ -84,6 +84,21 @@ def validate_data(data):
                         or (transfer.get('source') == 'budget' and not row.get('budgetId'))
                         or (transfer.get('source') in ('covered', 'slush') and bool(row.get('budgetId')))):
                     raise APIError(400, 'Transfer confirmation must match the purchase and use a valid transfer date.')
+            if key == 'transactions' and 'coverTransfers' in row:
+                confirmations = row['coverTransfers']
+                if not isinstance(confirmations, dict):
+                    raise APIError(400, 'Invalid funding allocation confirmations.')
+                for identifier, transfer in confirmations.items():
+                    if (not re.fullmatch(r'[A-Za-z0-9_.:-]{1,134}', identifier)
+                            or not isinstance(transfer, dict)
+                            or not valid_date(transfer.get('date'))
+                            or transfer['date'] > calendar_date.today().isoformat()
+                            or not valid_date(transfer.get('purchaseDate'))
+                            or type(transfer.get('amount')) not in (int, float)
+                            or not math.isfinite(transfer['amount']) or not 0 < transfer['amount'] <= 1e12
+                            or transfer.get('source') not in ('budget', 'covered', 'slush')
+                            or (transfer['source'] == 'budget') != bool(transfer.get('budgetId'))):
+                        raise APIError(400, 'Use a valid funding allocation transfer confirmation.')
             if key == 'bills' and row.get('startDate') is not None and not valid_date(row['startDate']):
                 raise APIError(400, 'Use a valid bill start date.')
             if key == 'budgets':

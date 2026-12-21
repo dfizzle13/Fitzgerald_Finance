@@ -487,7 +487,23 @@ function transferNeedsReview(purchase){
  if(!confirmedFundsTransfer(purchase)||item(purchase.budgetId))return false;
  return categoryBudgetLines(purchase).length>0||!['covered','slush'].includes(purchase.fundsTransfer.source);
 }
+function transferPurchases(){
+ var result=[],covers=budgetCoverActivity(),credits={};
+ covers.forEach(function(c){credits[c.targetChargeId]=(credits[c.targetChargeId]||0)+moneyCents(c.amount)});
+ expenses().forEach(function(purchase){
+  if(!purchase.budgetCovers?.length||purchase.date.slice(0,7)<(D().transferFundingFrom||monthKey(new Date()))){result.push(purchase);return}
+  [purchase].concat(covers.filter(function(c){return c.purchaseId===purchase.id})).forEach(function(charge){
+   var amount=Math.max(0,moneyCents(charge.amount)-(credits[charge.id]||0))/100;if(!amount)return;
+   var portion=Object.assign({},charge,{amount:amount,purchaseId:purchase.id,_transferPortion:true,title:purchase.title});
+   portion.fundsTransfer=(purchase.coverTransfers||{})[charge.id];
+   if(!portion.fundsTransfer&&charge.id===purchase.id&&amount===Number(purchase.amount))portion.fundsTransfer=purchase.fundsTransfer;
+   result.push(portion);
+  });
+ });
+ return result;
+}
 function needsFundsTransfer(purchase){
+ if(!purchase._transferPortion&&purchase.budgetCovers?.length&&purchase.date.slice(0,7)>=(D().transferFundingFrom||monthKey(new Date())))return transferPurchases().some(function(portion){return portion.purchaseId===purchase.id&&needsFundsTransfer(portion)});
  var line=item(purchase.budgetId);
  return !purchase.billId&&(!line||configAt(line,dateOf(purchase.date)).cadence==='annual');
 }
@@ -496,15 +512,15 @@ function confirmedFundsTransfer(purchase){
  return !!(transfer&&transfer.amount===Number(purchase.amount)&&transfer.budgetId===(purchase.budgetId||null)&&transfer.purchaseDate===purchase.date);
 }
 function transferActivity(){
- return expenses().filter(confirmedFundsTransfer).map(function(purchase){
-  return {id:'funds-'+purchase.id,purchaseId:purchase.id,kind:'transfer',date:purchase.fundsTransfer.date,amount:purchase.fundsTransfer.amount,title:'Funds transfer · '+purchase.title,category:purchase.category,budgetId:purchase.budgetId,fundingSource:transferSourceLabel(purchase),description:'Funds transferred to bank account to cover this purchase. Funding source: '+transferSourceLabel(purchase)};
+ return transferPurchases().filter(confirmedFundsTransfer).map(function(purchase){
+  return {id:'funds-'+purchase.id,purchaseId:purchase.purchaseId||purchase.id,kind:'transfer',date:purchase.fundsTransfer.date,amount:purchase.fundsTransfer.amount,title:'Funds transfer · '+purchase.title,category:purchase.category,budgetId:purchase.budgetId,fundingSource:transferSourceLabel(purchase),description:'Funds transferred to bank account to cover this purchase. Funding source: '+transferSourceLabel(purchase)};
  });
 }
 function allActivity(){
  return expenses().map(function(entry){return Object.assign({},entry,{kind:'expense'})}).concat(income().map(function(entry){return Object.assign({},entry,{kind:'income',title:entry.source})}),transferActivity(),budgetCoverActivity());
 }
 function confirmFundsTransfer(id){
- var purchase=expenses().find(function(entry){return entry.id===id});
+ var purchase=transferPurchases().find(function(entry){return entry.id===id});
  if(!purchase||(!needsFundsTransfer(purchase)&&!confirmedFundsTransfer(purchase)))return;
  var previous=confirmedFundsTransfer(purchase)?purchase.fundsTransfer:null;
  var matches=categoryBudgetLines(purchase),fundingFields='';
@@ -516,8 +532,8 @@ function confirmFundsTransfer(id){
   fundingFields='<p class="muted">Budget item: '+esc(item(purchase.budgetId).name)+'. Slush coverage applies only to spending over its limit.</p>';
  }
  modal(previous?'Update transfer confirmation':'Confirm funds transferred','<form><div class="purchase-form-body"><p>Confirm that '+cash(purchase.amount)+' has been transferred to your bank account to cover <b>'+esc(purchase.title)+'</b>.</p>'+fundingFields+'<div class="field"><label for="transferDate">Transfer date</label><input id="transferDate" type="date" value="'+(previous?previous.date:iso())+'" max="'+iso()+'" required></div></div><div class="dlgactions"><button type="button" class="btn secondary" data-close>Not yet</button><button class="btn primary">'+(previous?'Save transfer':'Confirm transfer')+'</button></div></form>',function(){
-  var current=expenses().find(function(entry){return entry.id===id});
-  if(!current)throw Error('This purchase has been removed.');
+  var current=transferPurchases().find(function(entry){return entry.id===id});
+  if(!current||Number(current.amount)!==Number(purchase.amount)||current.budgetId!==purchase.budgetId)throw Error('The funding allocation changed. Reopen the transfer to confirm its current amount and source.');
   var date=$('#transferDate').value;
   if(!date||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(dateOf(date).getTime())||iso(dateOf(date))!==date||date>iso())throw Error('Choose a valid transfer date through today.');
   var budgetId=current.budgetId||null,line=item(budgetId),available=categoryBudgetLines(current);
@@ -533,9 +549,13 @@ function confirmFundsTransfer(id){
    var sourceField=$('#transferSource');source=sourceField&&sourceField.value;
    if(!['covered','slush'].includes(source))throw Error('Choose Covered account or Slush fund.');
   }
-  if(source==='covered'&&(current.budgetCovers||[]).length)throw Error('Undo budget covers before choosing Covered account.');
-  current.budgetId=budgetId;
-  current.fundsTransfer={date:date,amount:Number(current.amount),budgetId:budgetId,purchaseDate:current.date,source:source};
+  if(source==='covered'&&!current._transferPortion&&(current.budgetCovers||[]).length)throw Error('Undo budget covers before choosing Covered account.');
+  var confirmation={date:date,amount:Number(current.amount),budgetId:budgetId,purchaseDate:current.date,source:source};
+  if(current._transferPortion){
+   if(budgetId!==(current.budgetId||null))throw Error('Update the purchase or budget cover before changing its funding budget.');
+   var owner=expenses().find(function(entry){return entry.id===current.purchaseId});
+   owner.coverTransfers=owner.coverTransfers||{};owner.coverTransfers[current.id]=confirmation;
+  }else{current.budgetId=budgetId;current.fundsTransfer=confirmation}
   saveUser();closeModal();render();
  });
  if(needsTransferSource(purchase)&&previous)$('#transferSource').value=['covered','slush'].includes(previous.source)?previous.source:'';
@@ -549,7 +569,7 @@ function transferCategoryMarkup(entries,emptyMessage){
  }).join('');
 }
 function renderLedgerTransfers(){
- var pending=expenses().filter(function(purchase){return needsFundsTransfer(purchase)&&!confirmedFundsTransfer(purchase)&&inLedgerPeriod(purchase.date,lp)});
+ var pending=transferPurchases().filter(function(purchase){return needsFundsTransfer(purchase)&&!confirmedFundsTransfer(purchase)&&inLedgerPeriod(purchase.date,lp)});
  var confirmed=transferActivity().filter(function(transfer){return inLedgerPeriod(transfer.date,lp)});
  var pendingTotal=pending.reduce(function(total,purchase){return total+Number(purchase.amount)},0);
  var confirmedTotal=confirmed.reduce(function(total,transfer){return total+Number(transfer.amount)},0);
@@ -577,8 +597,8 @@ function renderRowPager(kind,prefix,total){
  };
 });
 function renderTransfers(){
- var pending=expenses().filter(function(purchase){return needsFundsTransfer(purchase)&&!confirmedFundsTransfer(purchase)}).sort(function(a,b){return b.date.localeCompare(a.date)});
- var history=expenses().filter(confirmedFundsTransfer).sort(function(a,b){return b.fundsTransfer.date.localeCompare(a.fundsTransfer.date)});
+ var pending=transferPurchases().filter(function(purchase){return needsFundsTransfer(purchase)&&!confirmedFundsTransfer(purchase)}).sort(function(a,b){return b.date.localeCompare(a.date)});
+ var history=transferPurchases().filter(confirmedFundsTransfer).sort(function(a,b){return b.fundsTransfer.date.localeCompare(a.fundsTransfer.date)});
  var reviewCount=history.filter(transferNeedsReview).length;
  $('#transferSourceReview').classList.toggle('hide',reviewCount===0);
  $('#transferSourceReview').textContent=reviewCount+' confirmed '+(reviewCount===1?'transfer needs':'transfers need')+' funding details. Open Confirmed transfers below to choose a funding source or assign a budget item.';
@@ -587,7 +607,7 @@ function renderTransfers(){
  $('#transferPendingCount').textContent=pending.length+' '+(pending.length===1?'purchase awaiting confirmation':'purchases awaiting confirmation');
  function card(purchase,confirmed){
   var line=item(purchase.budgetId),date=confirmed?purchase.fundsTransfer.date:purchase.date,review=confirmed&&transferNeedsReview(purchase);
-  return '<article class="bill-card"><div class="bill-card-head"><div class="bill-card-copy"><h4>'+esc(purchase.title)+'</h4><div class="bill-card-meta"><span>'+esc(date)+'</span><span>'+esc(purchase.category||'Uncategorized')+'</span><span>'+esc(line?line.name:'Unbudgeted purchase')+'</span>'+(confirmed?'<span>'+esc(transferSourceLabel(purchase))+'</span>':'')+'</div></div><div class="bill-card-total"><strong>'+cash(purchase.amount)+'</strong><span class="badge '+(confirmed&&!review?'good':'over')+'">'+(review?'Funding details needed':confirmed?'Funds transferred':'Transfer needed')+'</span></div></div><div class="bill-actions"><button type="button" class="btn secondary small" data-transfer-edit="'+esc(purchase.id)+'">View purchase</button><button type="button" class="btn '+(confirmed?'secondary':'primary')+' small" '+(confirmed?'data-transfer-undo':'data-transfer-confirm')+'="'+esc(purchase.id)+'">'+(confirmed?'Undo confirmation':'Confirm funds transferred')+'</button>'+(confirmed&&!item(purchase.budgetId)?'<button type="button" class="btn secondary small" data-transfer-confirm="'+esc(purchase.id)+'">'+(categoryBudgetLines(purchase).length?'Assign budget item':'Edit funding source')+'</button>':'')+'</div></article>';
+  return '<article class="bill-card"><div class="bill-card-head"><div class="bill-card-copy"><h4>'+esc(purchase.title)+'</h4><div class="bill-card-meta"><span>'+esc(date)+'</span><span>'+esc(purchase.category||'Uncategorized')+'</span><span>'+esc(line?line.name:'Unbudgeted purchase')+'</span>'+(confirmed?'<span>'+esc(transferSourceLabel(purchase))+'</span>':'')+'</div></div><div class="bill-card-total"><strong>'+cash(purchase.amount)+'</strong><span class="badge '+(confirmed&&!review?'good':'over')+'">'+(review?'Funding details needed':confirmed?'Funds transferred':'Transfer needed')+'</span></div></div><div class="bill-actions"><button type="button" class="btn secondary small" data-transfer-edit="'+esc(purchase.purchaseId||purchase.id)+'">View purchase</button><button type="button" class="btn '+(confirmed?'secondary':'primary')+' small" '+(confirmed?'data-transfer-undo':'data-transfer-confirm')+'="'+esc(purchase.id)+'">'+(confirmed?'Undo confirmation':'Confirm funds transferred')+'</button>'+(confirmed&&!item(purchase.budgetId)?'<button type="button" class="btn secondary small" data-transfer-confirm="'+esc(purchase.id)+'">'+(categoryBudgetLines(purchase).length?'Assign budget item':'Edit funding source')+'</button>':'')+'</div></article>';
  }
  $('#pendingTransfers').innerHTML=pending.length?pending.map(function(purchase){return card(purchase,false)}).join(''):'<div class="empty">All required transfers are confirmed.</div>';
  $('#confirmedTransfers').innerHTML=history.length?history.map(function(purchase){return card(purchase,true)}).join(''):'<div class="empty">No funds transfers confirmed yet.</div>';
@@ -597,8 +617,8 @@ $('#page-transfers').onclick=function(event){
  if(confirmButton)confirmFundsTransfer(confirmButton.dataset.transferConfirm);
  if(editButton)editExpense(editButton.dataset.transferEdit);
  if(undoButton&&confirm('Undo this transfer confirmation?')){
-  var purchase=expenses().find(function(entry){return entry.id===undoButton.dataset.transferUndo});
-  if(purchase){delete purchase.fundsTransfer;saveUser();render()}
+  var purchase=transferPurchases().find(function(entry){return entry.id===undoButton.dataset.transferUndo});
+  if(purchase){if(purchase._transferPortion){var owner=expenses().find(function(entry){return entry.id===purchase.purchaseId});if(owner.coverTransfers)delete owner.coverTransfers[purchase.id];if(purchase.id===owner.id)delete owner.fundsTransfer}else delete purchase.fundsTransfer;saveUser();render()}
  }
 };
 function summaryBudgetTotals(horizon,at){
@@ -699,7 +719,8 @@ function coverage(){
    over=Math.max(0,current-allocation)-Math.max(0,previous-allocation);
   }
   if(!configuration&&confirmedFundsTransfer(purchase)&&purchase.fundsTransfer.source==='covered')over=0;
-  var covered=targetCovers[purchase.id]||0;
+  var covered=targetCovers[purchase.id]||0,portionTransfer=(purchase.coverTransfers||{})[purchase.id];
+  if(!configuration&&portionTransfer&&portionTransfer.source==='covered'&&portionTransfer.amount===(moneyCents(purchase.amount)-covered)/100&&portionTransfer.budgetId===(purchase.budgetId||null)&&portionTransfer.purchaseDate===purchase.date)over=covered;
   result.push(frozen[purchase.id]?clone(frozen[purchase.id]):Object.assign({},purchase,{rawOver:over/100,coveredAmount:covered/100,over:Math.max(0,over-covered)/100,limit:allocation/100}));
  });
  return result;
@@ -953,7 +974,7 @@ function purchaseDateMessage(value,purchase){
  if((closedBudgetMonth(month)||month<monthKey(new Date()))&&(!original||original.date!==value))return monthLabel(month)+' is archived. Choose a date in an open month.';
  return '';
 }
-function editExpense(id){var t=expenses().find(function(x){return x.id===id});if(!t)return;expenseForm(t)}function expenseForm(t){var is=!!t,stored=savedPurchase(t);modal(is?'Edit purchase':'Add a purchase','<form><div class="purchase-form-body"><div class="formgrid"><div class="field"><label for="fdate">Date *</label><input id="fdate" type="date" value="'+(t?.date||iso())+'" aria-describedby="purchaseDateError" required><div id="purchaseDateError" class="err hide" role="alert"></div></div><div class="field"><label>Amount *</label><input id="famount" type="number" min=".01" step=".01" value="'+(t?.amount||'')+'" required></div><div class="field full"><label>Title *</label><input id="ftitle" maxlength="120" value="'+esc(t?.title||'')+'" required placeholder="Grocery run"></div><div class="field"><label>Category *</label><select id="fcat">'+catOpts(t?.category||'Groceries')+'</select></div><div class="field"><label for="fline">Budget item</label><select id="fline"></select></div><div class="field full"><label>Description / notes</label><textarea id="fdesc">'+esc(t?.description||'')+'</textarea></div></div><div class="notice">Annual and unbudgeted purchases need a funds transfer confirmation. Budgeted purchases use slush only above their limits. For categories without a budget item, choose Covered account or Slush fund when confirming the transfer. Editing a confirmed purchase’s amount, date, category, or budget item requires confirmation again.</div></div><div class="dlgactions">'+(is?'<button type="button" id="delExpense" class="btn danger" style="margin-right:auto">Delete</button>':'')+'<button class="btn secondary" type="button" data-close>Cancel</button><button id="savePurchase" class="btn primary">Save purchase</button></div></form>',function(){var dateError=purchaseDateMessage($('#fdate').value,t);if(dateError)throw Error(dateError);var a=Number($('#famount').value),b=item($('#fline').value),cat=$('#fcat').value;if(!Number.isFinite(a)||a<=0)throw Error('Enter an amount above zero.');if(b)cat=b.category;var x={id:t?.id||uid(),date:$('#fdate').value,title:$('#ftitle').value.trim(),description:$('#fdesc').value.trim(),amount:Math.round(a*100)/100,category:cat,budgetId:$('#fline').value||null,group:b?.group||groupOf(cat)};if(!x.title||!x.date)throw Error('Enter a title and date.');if(t&&t.billId){x.billId=t.billId;if(t.billDueDate)x.billDueDate=t.billDueDate}if(t&&(t.budgetCovers||[]).length){if(t.amount!==x.amount||t.date!==x.date||t.budgetId!==x.budgetId||t.category!==x.category)throw Error('Undo budget covers before changing this purchase’s amount, date, category, or budget item.');x.budgetCovers=clone(t.budgetCovers)}if(stored&&closedBudgetMonth(stored.date.slice(0,7))&&(stored.amount!==x.amount||stored.date!==x.date||stored.budgetId!==x.budgetId||stored.category!==x.category))throw Error('Archived financial details are locked.');if(t&&confirmedFundsTransfer(t)&&t.amount===x.amount&&t.date===x.date&&t.budgetId===x.budgetId&&t.category===x.category)x.fundsTransfer=clone(t.fundsTransfer);var idx=expenses().findIndex(function(z){return z.id===x.id});if(idx<0)expenses().push(x);else expenses()[idx]=x;saveUser();closeModal();render();if(needsFundsTransfer(x)&&!confirmedFundsTransfer(x))confirmFundsTransfer(x.id)});$('#fline').closest('.dlg').classList.add('purchase-dialog');setupPurchaseBudgetSelect(t?.budgetId||'',!is);
+function editExpense(id){var t=expenses().find(function(x){return x.id===id});if(!t)return;expenseForm(t)}function expenseForm(t){var is=!!t,stored=savedPurchase(t);modal(is?'Edit purchase':'Add a purchase','<form><div class="purchase-form-body"><div class="formgrid"><div class="field"><label for="fdate">Date *</label><input id="fdate" type="date" value="'+(t?.date||iso())+'" aria-describedby="purchaseDateError" required><div id="purchaseDateError" class="err hide" role="alert"></div></div><div class="field"><label>Amount *</label><input id="famount" type="number" min=".01" step=".01" value="'+(t?.amount||'')+'" required></div><div class="field full"><label>Title *</label><input id="ftitle" maxlength="120" value="'+esc(t?.title||'')+'" required placeholder="Grocery run"></div><div class="field"><label>Category *</label><select id="fcat">'+catOpts(t?.category||'Groceries')+'</select></div><div class="field"><label for="fline">Budget item</label><select id="fline"></select></div><div class="field full"><label>Description / notes</label><textarea id="fdesc">'+esc(t?.description||'')+'</textarea></div></div><div class="notice">Annual and unbudgeted purchases need a funds transfer confirmation. Budgeted purchases use slush only above their limits. For categories without a budget item, choose Covered account or Slush fund when confirming the transfer. Editing a confirmed purchase’s amount, date, category, or budget item requires confirmation again.</div></div><div class="dlgactions">'+(is?'<button type="button" id="delExpense" class="btn danger" style="margin-right:auto">Delete</button>':'')+'<button class="btn secondary" type="button" data-close>Cancel</button><button id="savePurchase" class="btn primary">Save purchase</button></div></form>',function(){var dateError=purchaseDateMessage($('#fdate').value,t);if(dateError)throw Error(dateError);var a=Number($('#famount').value),b=item($('#fline').value),cat=$('#fcat').value;if(!Number.isFinite(a)||a<=0)throw Error('Enter an amount above zero.');if(b)cat=b.category;var x={id:t?.id||uid(),date:$('#fdate').value,title:$('#ftitle').value.trim(),description:$('#fdesc').value.trim(),amount:Math.round(a*100)/100,category:cat,budgetId:$('#fline').value||null,group:b?.group||groupOf(cat)};if(!x.title||!x.date)throw Error('Enter a title and date.');if(t&&t.billId){x.billId=t.billId;if(t.billDueDate)x.billDueDate=t.billDueDate}if(t&&t.coverTransfers)x.coverTransfers=clone(t.coverTransfers);if(t&&(t.budgetCovers||[]).length){if(t.amount!==x.amount||t.date!==x.date||t.budgetId!==x.budgetId||t.category!==x.category)throw Error('Undo budget covers before changing this purchase’s amount, date, category, or budget item.');x.budgetCovers=clone(t.budgetCovers)}if(stored&&closedBudgetMonth(stored.date.slice(0,7))&&(stored.amount!==x.amount||stored.date!==x.date||stored.budgetId!==x.budgetId||stored.category!==x.category))throw Error('Archived financial details are locked.');if(t&&confirmedFundsTransfer(t)&&t.amount===x.amount&&t.date===x.date&&t.budgetId===x.budgetId&&t.category===x.category)x.fundsTransfer=clone(t.fundsTransfer);var idx=expenses().findIndex(function(z){return z.id===x.id});if(idx<0)expenses().push(x);else expenses()[idx]=x;saveUser();closeModal();render();if(needsFundsTransfer(x)&&!confirmedFundsTransfer(x))confirmFundsTransfer(x.id)});$('#fline').closest('.dlg').classList.add('purchase-dialog');setupPurchaseBudgetSelect(t?.budgetId||'',!is);
  function updatePurchaseDate(){
   var input=$('#fdate'),message=purchaseDateMessage(input.value,t),blocked=!!message;
   input.setCustomValidity(message);input.setAttribute('aria-invalid',String(blocked));

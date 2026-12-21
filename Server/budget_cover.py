@@ -101,8 +101,11 @@ def coverage(data):
         transfer = entry.get('fundsTransfer', {})
         if not line and transfer.get('source') == 'covered' and transfer.get('amount') == entry['amount'] and transfer.get('budgetId') == entry.get('budgetId') and transfer.get('purchaseDate') == entry['date']:
             over = 0
-        raw = over
         covered = target_covers.get(entry['id'], 0)
+        portion = entry.get('coverTransfers', {}).get(entry['id'], {})
+        if not line and portion.get('source') == 'covered' and portion.get('amount') == (cents(entry['amount']) - covered) / 100 and portion.get('budgetId') == entry.get('budgetId') and portion.get('purchaseDate') == entry['date']:
+            over = covered
+        raw = over
         calculated = dict(entry, rawOver=raw / 100, coveredAmount=covered / 100, over=max(0, over - covered) / 100, limit=allocation / 100)
         result.append(deepcopy(frozen.get(entry['id'], calculated)))
     return result
@@ -194,6 +197,22 @@ def validate_changes(previous, current, today=None):
                 target = all_charges.get(target['targetChargeId'])
                 if not target:
                     raise ValueError('Undo covers that depend on this cover first.')
+    credits = {}
+    for purchase in current['transactions']:
+        for cover in purchase.get('budgetCovers', []):
+            target = cover.get('targetChargeId', purchase['id'])
+            credits[target] = credits.get(target, 0) + cents(cover['amount'])
+    for purchase in current['transactions']:
+        prior = old.get(purchase['id'], {}).get('coverTransfers', {})
+        for identifier, transfer in purchase.get('coverTransfers', {}).items():
+            if prior.get(identifier) == transfer:
+                continue  # Older confirmations remain stored but are ignored when allocations change.
+            charge = all_charges.get(identifier)
+            if (not charge or charge.get('purchaseId', charge['id']) != purchase['id']
+                    or cents(transfer['amount']) != cents(charge['amount']) - credits.get(identifier, 0)
+                    or transfer.get('budgetId') != charge.get('budgetId')
+                    or transfer.get('purchaseDate') != charge['date']):
+                raise ValueError('The transfer must match the current funding allocation amount and budget item.')
     calculated = coverage(current)
     for entry in calculated:
         if entry['id'] in new_targets and cents(entry.get('coveredAmount', 0)) > cents(entry.get('rawOver', 0)):
@@ -224,6 +243,9 @@ def monthly_limit(line, month):
 def archive_months(data, today=None):
     today = today or date.today()
     current = today.strftime('%Y-%m')
+    migrated = 'transferFundingFrom' not in data and any(p.get('budgetCovers') and p['date'][:7] == current for p in data['transactions'])
+    if migrated:
+        data['transferFundingFrom'] = current
     archives = data.setdefault('monthlyArchives', [])
     existing = {archive['key']: archive for archive in archives}
     months = {purchase['date'][:7] for purchase in data['transactions'] if purchase['date'][:7] < current}
@@ -236,7 +258,7 @@ def archive_months(data, today=None):
             cursor = (cursor.replace(day=28) + timedelta(days=4)).replace(day=1)
     missing = sorted(month for month in months if 'slushEntries' not in existing.get(month, {}))
     if not missing and active >= current:
-        return budget_plans.activate(data, today)
+        return budget_plans.activate(data, today) or migrated
     calculated = coverage(data)
     all_charges = net_charges(data)
     for month in missing:
