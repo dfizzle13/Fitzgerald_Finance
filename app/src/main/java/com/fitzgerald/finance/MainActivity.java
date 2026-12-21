@@ -1,5 +1,14 @@
 package com.fitzgerald.finance;
 
+import android.content.Intent;
+import android.os.Build;
+import android.provider.Settings;
+import android.widget.Toast;
+import androidx.core.content.FileProvider;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Bundle;
@@ -38,6 +47,7 @@ public final class MainActivity extends FragmentActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable loadTimeout = this::showServerUnavailable;
     private boolean loadingServer;
+    private boolean downloadingUpdate;
     private WebView webView;
     private volatile String currentPage=LOCAL;
     private SharedPreferences connections;
@@ -85,6 +95,76 @@ public final class MainActivity extends FragmentActivity {
         ViewCompat.requestApplyInsets(host);
         String server=serverUrl();if(server.isEmpty())webView.loadUrl(LOCAL);else loadServer(server);
     }
+    @SuppressWarnings("deprecation")
+    public int installedAppVersion() {
+        if (!isServerPage(currentPage)) return 0;
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (android.content.pm.PackageManager.NameNotFoundException error) {
+            return 0;
+        }
+    }
+
+    public void installAppUpdate(int version) {
+        int installed = installedAppVersion();
+        if (installed <= 0 || version <= installed) return;
+        runOnUiThread(() -> {
+            if (downloadingUpdate || !isServerPage(currentPage)) return;
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                Toast.makeText(this, "Allow app installs, then tap Install update again.", Toast.LENGTH_LONG).show();
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            downloadingUpdate = true;
+            Toast.makeText(this, "Downloading Fitzgerald Finance update…", Toast.LENGTH_SHORT).show();
+            new Thread(() -> downloadAppUpdate(version), "Finance app update").start();
+        });
+    }
+
+    private void downloadAppUpdate(int version) {
+        HttpURLConnection connection = null;
+        File apk = new File(new File(getCacheDir(), "updates"), "Fitzgerald-Finance.apk");
+        try {
+            if (!apk.getParentFile().isDirectory() && !apk.getParentFile().mkdirs()) throw new IOException();
+            String release = "https://github.com/dfizzle13/Fitzgerald_Finance/releases/download/android-v" + version;
+            connection = (HttpURLConnection) new URL(release + "/Fitzgerald-Finance.apk").openConnection();
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            if (connection.getResponseCode() != 200) throw new IOException();
+            try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(apk)) {
+                byte[] buffer = new byte[8192];
+                long total = 0;
+                for (int count; (count = input.read(buffer)) != -1;) {
+                    total += count;
+                    if (total > 50L * 1024 * 1024) throw new IOException();
+                    output.write(buffer, 0, count);
+                }
+                if (total == 0) throw new IOException();
+            }
+            runOnUiThread(() -> {
+                downloadingUpdate = false;
+                if (isFinishing() || isDestroyed()) return;
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".updates", apk);
+                Intent install = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(install);
+                } catch (android.content.ActivityNotFoundException error) {
+                    Toast.makeText(this, "Android’s installer is unavailable.", Toast.LENGTH_LONG).show();
+                }
+            });
+        } catch (IOException error) {
+            apk.delete();
+            runOnUiThread(() -> {
+                downloadingUpdate = false;
+                Toast.makeText(this, "Couldn’t download the update. Try again.", Toast.LENGTH_LONG).show();
+            });
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
     public void openPhoneAccounts(){
         if(!trustedPage())return;
         runOnUiThread(()->webView.loadUrl(LOCAL+"#device-transfer"));

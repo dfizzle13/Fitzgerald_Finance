@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -76,3 +76,12 @@ jobs:
           path: dist/Fitzgerald-Finance.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish signed phone update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "android-v${GITHUB_RUN_NUMBER}" dist/Fitzgerald-Finance.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Fitzgerald Finance 1.0.${GITHUB_RUN_NUMBER}" \
+            --notes "Install this signed update over your existing Fitzgerald Finance app." --latest
