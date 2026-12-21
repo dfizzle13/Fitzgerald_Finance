@@ -563,6 +563,13 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  assert.ok(!nodes['#budgetRows'].innerHTML.includes('data-unbudgeted'));
  run("D().transactions=[{id:'unplanned',title:'Unplanned purchase',category:'Miscellaneous',date:'2026-11-15',amount:25,budgetId:null}];renderBudgets()");
  assert.ok(nodes['#budgetRows'].innerHTML.includes('Over $25.00'));
+ run("period='month';renderOverview()");
+ assert.ok(nodes['#pulse'].innerHTML.includes('data-unbudgeted="Miscellaneous"'));
+ assert.ok(nodes['#pulse'].innerHTML.includes('Over $25.00'));
+ assert.ok(nodes['#pulse'].innerHTML.indexOf('Groceries')<nodes['#pulse'].innerHTML.indexOf('Miscellaneous'));
+ run("period='year';renderOverview()");
+ assert.ok(!nodes['#pulse'].innerHTML.includes('data-unbudgeted'));
+
  run("manageUnbudgetedCategory('Miscellaneous','month')");
  assert.ok(nodes['#modal'].innerHTML.includes('Cover from another budget'));
  run("$('#unbudgetedActions').onclick({target:{closest(){return {id:'coverUnbudgeted',dataset:{}}}}});$('#coverBudget').value='donor';$('#coverAmount').value='10';$('#modal form').onsubmit({preventDefault(){}});renderBudgets()");
