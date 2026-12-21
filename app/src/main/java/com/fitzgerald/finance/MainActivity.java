@@ -1,6 +1,7 @@
 package com.fitzgerald.finance;
 
-import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Bundle;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -9,10 +10,10 @@ import android.net.Uri;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceError;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Toast;
 import android.widget.FrameLayout;
 import android.view.ViewGroup;
 import androidx.core.graphics.Insets;
@@ -32,6 +33,11 @@ import java.util.Map;
 
 public final class MainActivity extends FragmentActivity {
     private static final String LOCAL="file:///android_asset/www/index.html";
+    private static final String OFFLINE = "file:///android_asset/www/server-unavailable.html";
+    private static final long SERVER_LOAD_TIMEOUT_MS = 15000;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable loadTimeout = this::showServerUnavailable;
+    private boolean loadingServer;
     private WebView webView;
     private volatile String currentPage=LOCAL;
     private SharedPreferences connections;
@@ -45,9 +51,19 @@ public final class MainActivity extends FragmentActivity {
         webView.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return !allowed(request.getUrl().toString());}
             @Override public void onPageStarted(WebView view,String url,Bitmap favicon){currentPage=allowed(url)?url:"";}
-            @Override public void onReceivedError(WebView view,WebResourceRequest request,WebResourceError error){
-                if(request.isForMainFrame()&&!request.getUrl().toString().startsWith("file:")){
-                    currentPage=LOCAL;view.loadUrl(LOCAL+"#connection");Toast.makeText(MainActivity.this,"Server unavailable. Check Server connectivity.",Toast.LENGTH_LONG).show();
+            @Override public void onPageFinished(WebView view, String url) {
+                if (loadingServer && isServerPage(url) && url.equals(currentPage)) {
+                    finishServerLoad();
+                }
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame() && isServerPage(request.getUrl().toString())) {
+                    showServerUnavailable();
+                }
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (request.isForMainFrame() && isServerPage(request.getUrl().toString())) {
+                    showServerUnavailable();
                 }
             }
         });
@@ -86,7 +102,9 @@ public final class MainActivity extends FragmentActivity {
         connections.edit().remove("completeTransfer").remove("pendingTransfer").apply();return true;
     }
     public void returnToHouseholdServer(){
-        if(currentPage.startsWith(LOCAL)&&!serverUrl().isEmpty())runOnUiThread(()->loadServer(serverUrl()));
+        if ((currentPage.startsWith(LOCAL) || OFFLINE.equals(currentPage)) && !serverUrl().isEmpty()) {
+            runOnUiThread(() -> loadServer(serverUrl()));
+        }
     }
     public String serverUrl(){return connections.getString("url","");}
     private boolean allowed(String url){
@@ -104,7 +122,38 @@ public final class MainActivity extends FragmentActivity {
         String authority=host.toLowerCase(Locale.ROOT)+(parsed.getPort()>0&&parsed.getPort()!=443?":"+parsed.getPort():"");
         return new Uri.Builder().scheme("https").encodedAuthority(authority).encodedPath(path).build().toString();
     }
-    private void loadServer(String url){Map<String,String> headers=new HashMap<>();headers.put("ngrok-skip-browser-warning","1");webView.loadUrl(url,headers);}
+    private boolean isServerPage(String url) {
+        String base = serverUrl();
+        return !base.isEmpty() && url.startsWith(base);
+    }
+
+    private void loadServer(String url) {
+        finishServerLoad();
+        loadingServer = true;
+        handler.postDelayed(loadTimeout, SERVER_LOAD_TIMEOUT_MS);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("ngrok-skip-browser-warning", "1");
+        webView.loadUrl(url, headers);
+    }
+
+    private void finishServerLoad() {
+        loadingServer = false;
+        handler.removeCallbacks(loadTimeout);
+    }
+
+    private void showServerUnavailable() {
+        if (!loadingServer && !isServerPage(currentPage)) return;
+        finishServerLoad();
+        currentPage = OFFLINE;
+        webView.stopLoading();
+        webView.loadUrl(OFFLINE);
+    }
+
+    @Override protected void onDestroy() {
+        finishServerLoad();
+        super.onDestroy();
+    }
+
     public void testServer(String value,String requestId,boolean connect){
         if(!trustedPage()||requestId==null||requestId.length()>100)return;
         new Thread(()->{
