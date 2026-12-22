@@ -34,7 +34,10 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  assert.equal(run("billAmount(bills()[0],'2026-11-30')"),85);
  assert.equal(run("billAmount(bills()[0],'2026-12-31')"),0);
  assert.equal(run("billDueItems(2026,10)[0].date"),'2026-11-30');
- run("markBillPaid('electric','2026-11-30');markBillPaid('electric','2026-11-30')");
+ run("paymentSheet('electric','2026-11-30')");
+ assert.ok(nodes['#modal'].innerHTML.includes('Record payment'));
+ assert.equal(run('expenses().length'),0);
+ run("$('#modal form').onsubmit({preventDefault(){}});markBillPaid('electric','2026-11-30')");
  assert.equal(run('expenses().length'),1);
  assert.equal(run('expenses()[0].date'),'2026-11-07');
  assert.equal(run('expenses()[0].billDueDate'),'2026-11-30');
@@ -506,7 +509,11 @@ for (const file of ['index.html', 'app/src/main/assets/www/index.html']) {
  assert.equal(run('coverage()[0].over'),0.28);
  run("period='year';renderOverview()");assert.ok(nodes['#pulse'].innerHTML.includes('data-cover-line="birthday"'));
  assert.ok(nodes['#pulse'].innerHTML.includes('Over $0.28'));
- run("coverSlushPurchase('gift');$('#coverBudget').value='groceries';$('#coverAmount').value='0.10';$('#modal form').onsubmit({preventDefault(){}})");
+ run("coverSlushPurchase('gift');$('#coverBudget').value='groceries';$('#coverAmount').value='0.10';$('#coverBudget').onchange()");
+ assert.ok(nodes['#coverPreview'].innerHTML.includes('$89.90 left'));
+ assert.ok(nodes['#coverPreview'].innerHTML.includes('$0.18'));
+ assert.equal(run('coverage()[0].over'),0.28);
+ run("$('#modal form').onsubmit({preventDefault(){}})");
  assert.equal(run('coverage()[0].over'),0.18);
  assert.equal(run("moneyCents(totalLine('groceries','month'))"),1010);
  run("coverSlushPurchase('gift');$('#coverBudget').value='groceries';$('#coverAmount').value='0.18';$('#modal form').onsubmit({preventDefault(){}})");

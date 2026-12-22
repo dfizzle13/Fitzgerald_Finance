@@ -413,7 +413,11 @@ class Handler(BaseHTTPRequestHandler):
     def static(self, path):
         allowed = {'/': ('index.html', 'text/html'), '/index.html': ('index.html', 'text/html'),
             '/account-client.js': ('account-client.js', 'text/javascript'), '/shared-client.js': ('shared-client.js', 'text/javascript'), '/device-client.js': ('device-client.js', 'text/javascript'), '/connection-client.js': ('connection-client.js', 'text/javascript'), '/sw.js': ('sw.js', 'text/javascript'),
-            '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'), '/icon.svg': ('icon.svg', 'image/svg+xml')}
+            '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'), '/icon.svg': ('icon.svg', 'image/svg+xml'),
+            '/PWA/offline.html': ('PWA/offline.html', 'text/html'),
+            '/PWA/apple-touch-icon.png': ('PWA/apple-touch-icon.png', 'image/png'),
+            '/PWA/icon-192.png': ('PWA/icon-192.png', 'image/png'),
+            '/PWA/icon-512.png': ('PWA/icon-512.png', 'image/png')}
         if path not in allowed:
             raise APIError(404, 'Not found.')
         name, content_type = allowed[path]
@@ -428,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
                 tag = ('<script src="./' + client + '"></script>').encode()
                 payload = payload.replace(tag, b'<script>\n' + source + b'\n</script>', 1)
         self.send_response(200)
-        self.send_header('Content-Type', content_type + '; charset=utf-8')
+        self.send_header('Content-Type', content_type if content_type == 'image/png' else content_type + '; charset=utf-8')
         self.send_header('Content-Length', str(len(payload)))
         self.send_header('Cache-Control', 'no-cache')
         self.send_header('X-Content-Type-Options', 'nosniff')

@@ -59,6 +59,29 @@ class HouseholdServerTests(unittest.TestCase):
         member = Client(self.url)
         self.assertEqual(member.call('/api/login', 'POST', {'username': 'spouse', 'password': PASSWORD})[0], 200)
         return member
+    def test_installable_finance_uses_live_household(self):
+        status, page = self.admin.call('/')
+        self.assertEqual(status, 200)
+        self.assertIn('window.FITZGERALD_SHARED=true', page)
+        self.assertIn('rel="apple-touch-icon"', page)
+        self.assertIn('class="jade-hero"', page)
+        status, manifest = self.admin.call('/manifest.webmanifest')
+        self.assertEqual(status, 200)
+        manifest = json.loads(manifest)
+        for key in ('start_url', 'scope', 'id'):
+            self.assertEqual(manifest[key], './')
+        self.assertEqual(manifest['display'], 'standalone')
+        for name, size in [('apple-touch-icon', 180), ('icon-192', 192), ('icon-512', 512)]:
+            with urllib.request.urlopen(self.url + '/PWA/' + name + '.png') as icon:
+                self.assertEqual(icon.headers.get_content_type(), 'image/png')
+                header = icon.read(24)
+                self.assertEqual(header[16:24], size.to_bytes(4, 'big') * 2)
+        status, offline = self.admin.call('/PWA/offline.html')
+        self.assertEqual(status, 200)
+        self.assertIn('name="finance-offline"', offline)
+        self.assertNotIn('householdAdmin', offline)
+        self.assertEqual(self.admin.call('/PWA/README.md')[0], 404)
+
     def test_two_accounts_share_data_and_stale_writes_are_rejected(self):
         member = self.member()
         data = dict(DATA, transactions=[{'id': 'receipt', 'date': '2026-11-07', 'amount': 12.50}])
